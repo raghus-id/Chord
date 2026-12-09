@@ -6283,16 +6283,11 @@ private fun BitChordApp(
             )
         }
 
-        addonLeftOutOfDownload?.let { (addon, why) ->
+        addonLeftOutOfDownload?.let { (addon, _) ->
             InfoAlert(
                 hazeState = hazeState,
                 title = stringResource(R.string.download_addon_left_out_title, addon),
-                description = when (why) {
-                    SourceRegistry.DownloadExclusion.DOWNLOADS_NOT_ALLOWED ->
-                        stringResource(R.string.download_addon_not_allowed, addon)
-                    SourceRegistry.DownloadExclusion.NEEDS_LOSSLESS_OUTPUT ->
-                        stringResource(R.string.download_addon_needs_lossless_output, addon)
-                },
+                description = stringResource(R.string.download_addon_not_allowed, addon),
                 onDismiss = { addonLeftOutOfDownload = null },
                 // A download can be asked for from the player or from either
                 // menu, and each is a window of its own over this one. Drawn

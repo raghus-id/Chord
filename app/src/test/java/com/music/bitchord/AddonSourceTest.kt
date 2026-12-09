@@ -49,14 +49,19 @@ class AddonSourceTest {
     /** Every request the server saw, in order, for assertions about the wire. */
     private val seen = mutableListOf<RecordedRequest>()
 
+    /** Replies to give before [routes]' for the same path, in order — for a server that changes its mind. */
+    private val queued = mutableMapOf<String, ArrayDeque<MockResponse>>()
+
     @Before
     fun setUp() {
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                synchronized(seen) { seen += request }
                 val path = request.requestUrl?.encodedPath.orEmpty()
-                return routes[path] ?: MockResponse().setResponseCode(404)
+                return synchronized(seen) {
+                    seen += request
+                    queued[path]?.removeFirstOrNull()
+                } ?: routes[path] ?: MockResponse().setResponseCode(404)
             }
         }
         server.start()
@@ -526,6 +531,53 @@ class AddonSourceTest {
         AddonSource(config()).stream("t1", StreamRequest.Lossless)
 
         assertEquals("max", requestFor("/stream/t1").queryParameter("quality"))
+    }
+
+    /**
+     * Eclipse addons list an immersive mix among the quality choices — the
+     * Amazon addon opens with Atmos — and that is not a tier: it is E-AC-3,
+     * so asking for it on a lossless request would play lossy 5.1. The first
+     * plain option is the best the addon really has.
+     */
+    @Test
+    fun `an immersive quality option is stepped over for the best plain one`() = runBlocking {
+        route(
+            "/manifest.json",
+            json(
+                """
+                {"id":"a","name":"A","resources":["search","stream"],
+                 "settings":[{"key":"quality","type":"select","default":"Max","perNetwork":true,
+                   "options":[{"value":"Atmos_EC-3","label":"Dolby Atmos"},{"value":"Max","label":"Max"},
+                              {"value":"OpusLow","label":"Low"}]}]}
+                """.trimIndent(),
+            ),
+        )
+        route("/stream/t1", json("""{"url":"https://cdn/a.flac"}"""))
+
+        AddonSource(config()).stream("t1", StreamRequest.Lossless)
+
+        assertEquals("Max", requestFor("/stream/t1").queryParameter("quality"))
+    }
+
+    /**
+     * Eclipse's "not ready yet": a 503 with Retry-After means an addon is
+     * preparing the track, so it is asked again rather than written off.
+     */
+    @Test
+    fun `a 503 with a Retry-After is asked again instead of missed`() = runBlocking {
+        route("/manifest.json", manifest())
+        enqueue(
+            "/stream/t1",
+            MockResponse().setResponseCode(503)
+                .setHeader("Retry-After", "0")
+                .setBody("""{"notice":{"level":"info","message":"Waiting on TorBox"}}"""),
+        )
+        route("/stream/t1", json("""{"url":"https://cdn/a.flac"}"""))
+
+        val stream = AddonSource(config()).stream("t1", StreamRequest.Lossless)
+
+        assertNotNull(stream)
+        assertEquals(2, synchronized(seen) { seen.count { it.requestUrl?.encodedPath == "/stream/t1" } })
     }
 
     /** A download kept at a lower rung has said what the file may cost; the pick does not overrule it. */
@@ -1319,6 +1371,11 @@ class AddonSourceTest {
 
     private fun route(path: String, response: MockResponse) {
         routes[path] = response
+    }
+
+    /** A reply for [path] that is used up before [route]'s answer is. */
+    private fun enqueue(path: String, response: MockResponse) {
+        synchronized(seen) { queued.getOrPut(path) { ArrayDeque() }.addLast(response) }
     }
 
     private fun json(body: String) = MockResponse()

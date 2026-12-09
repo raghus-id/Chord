@@ -160,8 +160,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // Restores the addon token, so the first search after a process restart
         // doesn't have to attest the device again.
         com.music.bitchord.data.sources.addon.AddonAuth.init(this)
-        // Before anything resolves a track: an addon with `checkValidLossless`
-        // is gated on this, and the gate reads "no" until it has looked.
+        // Keeps the connected output's lossless verdict reported for the
+        // pipeline's own diagnostics. Nothing is gated on it: every addon is
+        // asked for lossless whatever output is connected, the phone's own
+        // converter deciding what the listener finally hears.
         com.music.bitchord.playback.audio.LosslessOutput.init(this)
         // Restores a party this device is still a member of, so a process death
         // mid-session is something the rest of the party never sees. The socket

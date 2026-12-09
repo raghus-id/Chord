@@ -12,7 +12,12 @@ import kotlinx.serialization.json.booleanOrNull
  *
  * An addon is an ordinary HTTP server, not code: it answers `/manifest.json`,
  * `/search?q=` and `/stream/{id}` with JSON, and nothing is ever executed on
- * this side. That is the whole reason this package exists alongside
+ * this side. The shapes are the Eclipse addon protocol's, so an addon written
+ * for Eclipse installs and plays here without a change on its side: the same
+ * manifest fields, the same `tracks` array, the same `url`/`codec`/`container`
+ * answer on `/stream`. The two extras this protocol adds — `bitchordAuth` and
+ * `allowDownloads` — are optional, and an addon that has never heard of them is
+ * read with the defaults Eclipse implies. That is the whole reason this package exists alongside
  * [module][com.music.bitchord.data.sources.module] rather than inside it —
  * the two speak different protocols, and the module one has to download and
  * run somebody's JavaScript to ask the same two questions.
@@ -66,10 +71,11 @@ data class AddonManifest(
      */
     @SerialName("allowDownloads") val allowDownloads: JsonElement? = null,
     /**
-     * `checkValidLossless` — whether the addon is only to be used when the
-     * phone has an output that can carry lossless audio (wired, USB, HDMI, or
-     * Bluetooth on LDAC/LHDC/aptX Lossless). Absent means no such requirement.
-     * Read through [requiresLosslessOutput].
+     * `checkValidLossless` — whether the addon wants an output that can carry
+     * lossless audio (wired, USB, HDMI, or Bluetooth on LDAC/LHDC/aptX Lossless).
+     * Read through [requiresLosslessOutput], which nothing gates on: this app
+     * asks every addon for lossless whatever is connected, and the phone's own
+     * output decides what the listener finally hears.
      */
     @SerialName("checkValidLossless") val checkValidLossless: JsonElement? = null,
     /**

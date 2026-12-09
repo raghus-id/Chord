@@ -15,6 +15,9 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.TimeUnit
 
 /**
@@ -220,11 +223,13 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
      * unconditionally.
      *
      * Asking for the best it can get, the app sends the listener's pick for this
-     * addon, or the first option listed when there is none. Matching on the word
-     * `lossless` is not good enough here: an addon may use it for its CD tier and
-     * list better ones above it. A pick the addon has since stopped listing is
-     * dropped, since it would land on the addon's fallback; with no manifest in
-     * hand there is nothing to judge it against, so it goes as chosen.
+     * addon, or the first option listed when there is none — stepping over an
+     * immersive mix, which Eclipse addons list among the quality choices and
+     * which is not a tier at all. Matching on the word `lossless` is not good
+     * enough here: an addon may use it for its CD tier and list better ones above
+     * it. A pick the addon has since stopped listing is dropped, since it would
+     * land on the addon's fallback; with no manifest in hand there is nothing to
+     * judge it against, so it goes as chosen.
      *
      * A lower tier is a setting saying what a file may cost — a download kept at
      * High or Standard — and a pick does not get to overrule it, so that goes to
@@ -254,7 +259,15 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
             val chosen = when {
                 tier != TIER_LOSSLESS -> matchTier(tier, options)
                 manifest == null -> pickedQuality
-                else -> pickedQuality?.takeIf { it in options } ?: options.firstOrNull()
+                else -> pickedQuality?.takeIf { it in options }
+                    // A mix is not a tier. Eclipse addons offer an immersive
+                    // rendition as one of the quality choices — the Amazon
+                    // addon opens with `Atmos_EC-3` — and that is not what a
+                    // lossless ask means: it is E-AC-3, which is lossy, and a
+                    // listener who wants it chooses it in the picker. So the
+                    // first plain option is the best lossless thing offered.
+                    ?: options.firstOrNull { !IMMERSIVE_OPTION.containsMatchIn(it) }
+                    ?: options.firstOrNull()
             }
             params[QUALITY_KEY] = chosen ?: tier
         }
@@ -374,10 +387,16 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
      * addon reports the token `expired` or `invalid_token`, one fresh token is
      * fetched and the request tried once more. Any other refusal is final and
      * says why. None of these retries count against the 429 budget.
+     *
+     * A `503` carrying `Retry-After` is the Eclipse protocol's "not ready yet" —
+     * an addon preparing a track, usually while a debrid service caches it. It is
+     * waited out and asked again a couple of times, and the reply's `notice`
+     * message goes to the log so the wait has a reason attached to it.
      */
     private suspend fun body(url: String): String = withContext(Dispatchers.IO) {
         var attempt = 0
         var authRetries = 0
+        var prepareRetries = 0
         var redirects = 0
         var currentUrl = url
         var authAllowed = true
@@ -425,6 +444,22 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
                             RETRY_NOW
                         }
                         response.code == 404 -> throw AddonNotFound()
+                        // Eclipse's "not ready yet": 503 with Retry-After. A miss
+                        // it is not, so it waits here rather than being surfaced
+                        // to a caller that would just move on to another source.
+                        response.code == 503 && response.header("Retry-After") != null ->
+                            if (prepareRetries >= MAX_PREPARE_RETRIES) {
+                                throw AddonUnavailable("This addon is still preparing the track")
+                            } else {
+                                prepareRetries++
+                                val waitMs = retryAfterMs(response.header("Retry-After"), prepareRetries - 1)
+                                TrackLog.d(
+                                    TAG,
+                                    "  … addon preparing ${redact(currentUrl)} (${waitMs}ms): ${noticeOf(response)}",
+                                )
+                                delay(waitMs)
+                                RETRY_NOW
+                            }
                         response.code >= 500 -> throw AddonUnavailable("HTTP ${response.code}")
                         response.code != 429 -> throw AddonException("HTTP ${response.code}")
                         attempt >= MAX_RETRIES -> throw AddonUnavailable("This addon is rate limiting BitChord")
@@ -471,6 +506,19 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
     suspend fun checkAuth(): Result<Unit> =
         runCatching { authHeaders(baseUrl, rejectedToken = null); Unit }
             .onFailure { if (it is CancellationException) throw it }
+
+    /**
+     * The `notice.message` of a reply — the text an Eclipse addon puts on a
+     * toast, which is where a preparing addon says what it is waiting on — or
+     * the start of the reply when it carries none.
+     */
+    private fun noticeOf(response: Response): String {
+        val text = runCatching { response.body?.string() }.getOrNull().orEmpty()
+        val message = runCatching {
+            json.parseToJsonElement(text).jsonObject["notice"]?.jsonObject?.get("message")?.jsonPrimitive?.content
+        }.getOrNull()
+        return message?.takeIf { it.isNotBlank() } ?: text.take(120)
+    }
 
     /** How long to wait after a 429, from the header when it sent one. */
     private fun retryAfterMs(header: String?, attempt: Int): Long {
@@ -530,6 +578,9 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
 
         private val HIGH_WORDS = listOf("high", "320", "normal", "standard")
         private val LOW_WORDS = listOf("low", "96", "128", "min")
+
+        /** How a quality option names an immersive mix rather than a tier. */
+        private val IMMERSIVE_OPTION = Regex("""atmos|dolby|360|sony|immersive""", RegexOption.IGNORE_CASE)
 
         private const val MANIFEST_SUFFIX = "/manifest.json"
 
@@ -599,6 +650,10 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
         const val STREAM_TTL_MS = 5 * 60 * 1000L
 
         private const val MAX_RETRIES = 2
+
+        /** How many times a `503 Retry-After` is waited out before it is called a miss. */
+        private const val MAX_PREPARE_RETRIES = 2
+
         private const val MAX_REDIRECTS = 3
 
         /** [body]'s "send again now": an auth handshake, not back-pressure. */

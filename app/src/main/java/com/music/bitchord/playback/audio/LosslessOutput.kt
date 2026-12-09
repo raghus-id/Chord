@@ -19,7 +19,9 @@ import java.util.Locale
 
 /**
  * Whether the phone has an output connected right now that can carry lossless
- * audio — the test behind an addon's `checkValidLossless`.
+ * audio, and what it is. A report for the pipeline's own diagnostics: nothing
+ * refuses an addon or a stream for want of a lossless output, whatever an
+ * addon's `checkValidLossless` asks for.
  *
  * Lossless here means the file's samples reach the listener's converter
  * without being re-encoded into a lossy format first. A cable does that by
@@ -154,8 +156,7 @@ object LosslessOutput {
 
     /**
      * LDAC, any LHDC generation, aptX Lossless or SSC UHQ — by the name Android
-     * reports. This is the gate addons with `checkValidLossless` use, so these
-     * high-bitrate codecs keep those addons available. Samsung's codec may be
+     * reports. Samsung's codec may be
      * named for the family alone ("SSC", "Samsung Seamless") whichever mode it
      * is in, so a Samsung name without "UHQ" still counts when it runs at
      * 88.2 kHz or above: UHQ is the only Samsung mode that does.

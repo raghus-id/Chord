@@ -15,7 +15,6 @@ import com.music.bitchord.data.sources.addon.AddonQualityOption
 import com.music.bitchord.data.sources.addon.DetectedFormat
 import com.music.bitchord.data.sources.addon.SourceFormats
 import com.music.bitchord.data.settings.AudioQuality
-import com.music.bitchord.playback.audio.LosslessOutput
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.Serializable
@@ -42,21 +41,12 @@ data class SourceConfig(
     val enabled: Boolean = kind != SourceKind.JIOSAAVN,
     /**
      * The addon's `allowDownloads`, as its manifest last said. Stored rather
-     * than asked each time so the answer is there without a request — see
-     * [checkValidLossless] for why that matters.
+     * than asked each time so the answer is there without a request.
      */
     val allowDownloads: Boolean = true,
     /**
-     * The addon's `checkValidLossless`, as its manifest last said. Has to be
-     * stored: the promise is that a gated addon is not contacted at all while
-     * no lossless output is connected, and asking it for its manifest would
-     * already break that. Refreshed whenever the manifest is next read.
-     */
-    val checkValidLossless: Boolean = false,
-    /**
-     * The addon's `quality` choices, as its manifest last said. Stored for the
-     * same reason as [checkValidLossless]: the editor has to be able to list
-     * them for a gated addon without contacting it.
+     * The addon's `quality` choices, as its manifest last said. Stored rather
+     * than asked each time so the editor can list them without contacting it.
      */
     val qualityOptions: List<AddonQualityOption> = emptyList(),
     /** Which of [qualityOptions] the user chose, or null for the first one listed. */
@@ -75,10 +65,6 @@ data class SourceConfig(
     val activeQuality: AddonQualityOption?
         get() = qualityOptions.firstOrNull { it.value == pickedQuality } ?: qualityOptions.firstOrNull()
 
-    /** Whether this source is shut out right now because it needs an output that isn't connected. */
-    val awaitsLosslessOutput: Boolean
-        get() = checkValidLossless && !LosslessOutput.capable
-
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't
      * declare `bitchordAuth`, or it has no manifest at all. Not yet knowing
@@ -91,7 +77,6 @@ data class SourceConfig(
     internal fun withPolicyOf(other: SourceConfig) =
         copy(
             allowDownloads = other.allowDownloads,
-            checkValidLossless = other.checkValidLossless,
             qualityOptions = other.qualityOptions,
             bitchordAuth = other.bitchordAuth,
         )
@@ -222,11 +207,7 @@ object SourceRegistry {
     fun active(): List<MusicSource> {
         val unverified = AddonAuth.standingRefusal() != null
         return enabledConfigs(configs.value)
-            // Not in the walk at all while it would be refused anyway: an addon
-            // that asked for a lossless output costs nothing — not even a timed
-            // out search — while there isn't one. See [SourceConfig.checkValidLossless].
-            .filterNot { it.awaitsLosslessOutput }
-            // Nor, for an addon that asks for auth, while this device was just
+            // Not, for an addon that asks for auth, while this device was just
             // refused verification: back in the walk once the backoff lapses,
             // when the next resolve asks the auth service again.
             .filterNot { unverified && it.kind == SourceKind.ADDON && it.bitchordAuth == true }
@@ -245,34 +226,23 @@ object SourceRegistry {
     enum class DownloadExclusion {
         /** Its manifest says `allowDownloads: 0`. */
         DOWNLOADS_NOT_ALLOWED,
-
-        /** It asks for a lossless output (`checkValidLossless`) and none is connected. */
-        NEEDS_LOSSLESS_OUTPUT,
     }
 
     /**
      * The enabled addons [activeForDownload] leaves out, and why.
      *
-     * Both are the addon's own rules, and both used to be applied in silence: a
+     * The rule is the addon's own, and it used to be applied in silence: a
      * listener with an addon connected watched downloads arrive from JioSaavn
      * or YouTube with nothing to say the addon had been passed over on purpose.
-     * The second is the one that catches people out — the phone speaker and
-     * ordinary Bluetooth don't count as lossless outputs.
      */
     fun addonsLeftOutOfDownloads(): List<Pair<SourceConfig, DownloadExclusion>> =
         enabledConfigs(configs.value)
-            .filter { it.kind == SourceKind.ADDON }
-            .mapNotNull { config ->
-                when {
-                    !config.allowDownloads -> config to DownloadExclusion.DOWNLOADS_NOT_ALLOWED
-                    config.awaitsLosslessOutput -> config to DownloadExclusion.NEEDS_LOSSLESS_OUTPUT
-                    else -> null
-                }
-            }
+            .filter { it.kind == SourceKind.ADDON && !it.allowDownloads }
+            .map { it to DownloadExclusion.DOWNLOADS_NOT_ALLOWED }
 
     /**
-     * Records what an addon's manifest said about downloads, lossless output
-     * and its quality choices, if it changed.
+     * Records what an addon's manifest said about downloads and its quality
+     * choices, if it changed.
      *
      * Does not rebuild the source the way an edit does — see [configuredBy] —
      * because nothing about where it points has changed, and this is called
@@ -281,13 +251,11 @@ object SourceRegistry {
     fun updatePolicy(
         configId: String,
         allowDownloads: Boolean,
-        checkValidLossless: Boolean,
         qualityOptions: List<AddonQualityOption>,
         bitchordAuth: Boolean,
     ) {
         val current = config(configId) ?: return
         if (current.allowDownloads == allowDownloads &&
-            current.checkValidLossless == checkValidLossless &&
             current.qualityOptions == qualityOptions &&
             current.bitchordAuth == bitchordAuth
         ) {
@@ -296,7 +264,7 @@ object SourceRegistry {
         TrackLog.d(
             TAG,
             "${current.displayName}: manifest now says allowDownloads=$allowDownloads " +
-                "checkValidLossless=$checkValidLossless qualityOptions=${qualityOptions.map { it.value }} " +
+                "qualityOptions=${qualityOptions.map { it.value }} " +
                 "bitchordAuth=$bitchordAuth",
         )
         publish(
@@ -304,7 +272,6 @@ object SourceRegistry {
                 if (it.id == configId) {
                     it.copy(
                         allowDownloads = allowDownloads,
-                        checkValidLossless = checkValidLossless,
                         qualityOptions = qualityOptions,
                         bitchordAuth = bitchordAuth,
                     )
@@ -507,7 +474,6 @@ object SourceRegistry {
                     baseUrl = detected.baseUrl,
                     label = detected.manifest.displayName,
                     allowDownloads = detected.manifest.downloadsAllowed,
-                    checkValidLossless = detected.manifest.requiresLosslessOutput,
                     qualityOptions = detected.manifest.qualityOptions,
                     bitchordAuth = detected.manifest.requiresBitChordAuth,
                     // The address may now name a different addon, whose list
