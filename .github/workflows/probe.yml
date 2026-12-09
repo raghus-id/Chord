@@ -1,7 +1,8 @@
-name: Probe working dir
+name: Probe test env
 
-# Temporary. A small test class fails on the runner after ~4 min. This checks
-# where the test JVM runs and whether the failure needs the checkout folder.
+# Temporary. Even `ExampleUnitTest` (2 + 2) fails on the runner, so the whole
+# test JVM is failing. This prints its environment, its exit code and the raw
+# results, with no other Gradle task involved.
 on:
   push:
     branches:
@@ -9,8 +10,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  root:
-    name: A tests from /
+  env:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,24 +21,13 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: pwd
-        run: pwd && ls -d "$GITHUB_WORKSPACE"
-      - name: tests from root
-        working-directory: /
-        run: |
-          "$GITHUB_WORKSPACE/gradlew" -p "$GITHUB_WORKSPACE" testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
-
-  lite:
-    name: B smallest classes
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: gradle
-      - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew
-      - name: ExampleUnitTest
-        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.ExampleUnitTest' --console=plain
+      - name: java
+        run: java -version 2>&1; echo "JAVA_HOME=$JAVA_HOME"
+      - name: run example test
+        run: ./gradlew --no-daemon testDevDebugUnitTest --tests 'com.music.bitchord.ExampleUnitTest' --console=plain --info > out.log 2>&1; echo "GRADLE_EXIT=$?"
+      - name: last part of the log
+        if: always()
+        run: tail -n 80 out.log
+      - name: test results
+        if: always()
+        run: find app/build/test-results -name '*.xml' -print -exec head -c 2000 {} \; 2>&1
