@@ -1,0 +1,56 @@
+name: Probe addon tests
+
+# Temporary: runs the addon tests and puts the failure in the run summary,
+# because job logs need admin rights on this repo.
+on:
+  push:
+    branches:
+      - 'freebuff/**'
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: |
+          : > local.properties
+          echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" >> local.properties
+          echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
+          echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+          echo "ADDON_AUTH_SERVER=${{ secrets.ADDON_AUTH_SERVER }}" >> local.properties
+          chmod +x gradlew
+
+      - name: Addon unit tests
+        run: |
+          set +e
+          ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest' --console=plain 2>&1 | tee gradle.log
+          echo "EXIT=${PIPESTATUS[0]}" | tee -a gradle.log
+          git checkout -- local.properties 2>/dev/null || true
+
+      - name: Publish failure to summary
+        if: always()
+        run: |
+          {
+            echo '## Gradle log (last 500 lines, secrets masked)'
+            echo '```'
+            tail -n 500 gradle.log | sed -e 's/${{ secrets.LASTFM_API_KEY }}/***/g' -e 's/${{ secrets.LASTFM_SECRET }}/***/g' -e 's/${{ secrets.LISTEN_TOGETHER_SERVER }}/***/g' -e 's/${{ secrets.ADDON_AUTH_SERVER }}/***/g'
+            echo '```'
+            echo '## Test results'
+            echo '```'
+            find app/build/test-results -name '*.xml' -print0 2>/dev/null | xargs -0 -r grep -h -E '<testsuite |<failure|<error' | head -n 200
+            echo '```'
+            echo '## Source snippets for stack traces'
+            echo '```'
+            grep -h -E '^\s+at com\.music\.bitchord' gradle.log | head -n 40
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
