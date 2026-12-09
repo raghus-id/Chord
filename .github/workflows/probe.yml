@@ -1,9 +1,7 @@
-name: Probe mockable jar
+name: Probe cache only
 
-# Temporary. Unit tests compile and run against a "mockable" android.jar that
-# Gradle needs. It is treated as untrusted input and goes to a hidden folder
-# (~/.m2/repository) by default, so this pins it to a visible folder inside the
-# project instead and runs one test class.
+# Temporary. Build the APK with no test task, to learn whether the Gradle
+# action's cache upload or the test task itself is what fails on this repo.
 on:
   push:
     branches:
@@ -11,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  jar:
+  apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,18 +20,7 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-
-      - name: add mockable jar location
-        run: |
-          echo "" >> gradle.properties
-          echo "android.experimental.testOptions.managedDevices.mockableAndroidJar.repository=/mockable" >> gradle.properties
-          echo "org.gradle.java.installations.auto-download=false" >> gradle.properties
-
-      - name: run one test class
-        run: ./gradlew --no-daemon testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
-
-      - name: show mockable jar
-        if: always()
-        run: |
-          find /mockable -name '*android*.jar' 2>/dev/null | head
-          find ~/.m2 -name '*android*.jar' 2>/dev/null | head
+      - name: assemble dev debug
+        run: ./gradlew --no-daemon assembleDevDebug --console=plain
+      - name: list apk
+        run: ls -l app/build/outputs/apk/dev/debug/ 2>&1 | head
