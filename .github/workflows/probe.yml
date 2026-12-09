@@ -1,8 +1,7 @@
-name: Probe addon tests
+name: Probe full suite
 
-# Temporary. The addon test step fails with a non-zero exit code, and job logs
-# need admin rights, so this bisects the failure and publishes the log to a
-# git report branch that can be read with a plain GET request.
+# Temporary: run the full debug unit test suite on GitHub and print the failing
+# tests in the run summary, since job logs need admin rights here.
 on:
   push:
     branches:
@@ -10,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  full:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -23,42 +22,21 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Write local.properties
-        run: |
-          : > local.properties
-          echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" >> local.properties
-          echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
-          echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
-          echo "ADDON_AUTH_SERVER=${{ secrets.ADDON_AUTH_SERVER }}" >> local.properties
-
       - run: chmod +x gradlew
 
-      # Sequences that differ between the run that passes and the run that
-      # fails, one at a time. Nothing is redirected here, so a step that kills
-      # the whole script shows up in the step status.
-      - name: b01 debug unit tests by pattern
-        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
+      - name: Full debug unit tests
+        run: ./gradlew testDevDebugUnitTest --continue --console=plain
 
-      - name: b02 build dev debug APK
-        if: always()
-        run: ./gradlew assembleDevDebug --console=plain
-
-      - name: b03 debug unit tests again
-        if: always()
-        run: ./gradlew testDevDebugUnitTest --console=plain
-
-      - name: Save log
+      - name: Failure list
         if: always()
         run: |
-          ./gradlew --stop || true
-          curl -s -X POST -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            https://api.github.com/repos/${{ github.repository }}/git/refs \
-            -d '{"ref":"refs/heads/ci-report-${{ github.run_id }}","sha":"${{ github.sha }}"}'
-          d=$(mktemp -d) && cd "$d" && git init -q
-          git config user.name "Freebuff Agent"
-          git config user.email "freebuff-agent@users.noreply.github.com"
-          git checkout -q -b "ci-report-${{ github.run_id }}"
-          cp "$GITHUB_WORKSPACE"/gradle.log report.txt 2>/dev/null || echo none > report.txt
-          sed -i -e 's/${{ secrets.LASTFM_API_KEY }}/***/g' -e 's/${{ secrets.LASTFM_SECRET }}/***/g' -e 's/${{ secrets.LISTEN_TOGETHER_SERVER }}/***/g' -e 's/${{ secrets.ADDON_AUTH_SERVER }}/***/g' report.txt
-          git add report.txt && git commit -qm "report ${{ github.run_id }}"
-          git push -q "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" "ci-report-${{ github.run_id }}"
+          {
+            echo '### Failing tests'
+            echo '```'
+            find app/build/test-results/testDevDebugUnitTest -name '*.xml' -print0 | xargs -0 -r grep -h -B1 -E '<failure|<error' | grep -E 'testcase|failure message|error message' | head -n 60
+            echo '```'
+            echo '### Suites not passing'
+            echo '```'
+            find app/build/test-results/testDevDebugUnitTest -name '*.xml' -print0 | xargs -0 -r grep -h -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' | grep -v 'failures="0" errors="0"'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
