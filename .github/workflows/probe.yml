@@ -1,8 +1,7 @@
-name: Probe CI
+name: Probe test java version
 
-# Temporary. Everything Gradle does that is not `testDevDebugUnitTest` works on
-# the runner (help, tasks, compile, assemble). This checks whether the action
-# comes back and whether a quick connection test to the Gradle services works.
+# Temporary. The only part of the build that needs a Java toolchain is the unit
+# test task. This pins the test toolchain to the JDK 21 on the runner.
 on:
   push:
     branches:
@@ -10,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  quick:
+  jdk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,11 +20,13 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: get utilities
-        run: sudo -n apt-get install -y curl >/dev/null 2>&1 || true
-      - name: curl gradle services
-        run: curl -sS -m 10 -o /dev/null -w 'services.gradle.org HTTP %{http_code}\n' https://services.gradle.org/versions/current
-      - name: curl maven google
-        run: curl -sS -m 10 -o /dev/null -w 'dl.google.com HTTP %{http_code}\n' https://dl.google.com/dl/android/maven2/index.html
-      - name: curl maven central
-        run: curl -sS -m 10 -o /dev/null -w 'repo1.maven.org HTTP %{http_code}\n' https://repo1.maven.org/maven2/
+      - name: pin test toolchain to this jdk
+        run: |
+          cat >> gradle.properties <<EOF
+
+          org.gradle.java.installations.paths=$JAVA_HOME
+          org.gradle.java.installations.auto-download=false
+          org.gradle.java.installations.auto-detect=false
+          EOF
+      - name: example test
+        run: ./gradlew --no-daemon testDevDebugUnitTest --tests 'com.music.bitchord.ExampleUnitTest' --console=plain
