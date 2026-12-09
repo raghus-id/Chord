@@ -1,8 +1,7 @@
-name: Probe gradle
+name: Probe test step in parts
 
-# Temporary. The plain shell passes, so the fault is in what Gradle does on the
-# runner for this repo. Start with an empty project and a help task, which use
-# none of this project's build script, then the project's own help task.
+# Temporary. Gradle itself runs on the runner, so the fault is inside the test
+# run. Each step does a smaller part of it, to find the first one that fails.
 on:
   push:
     branches:
@@ -10,24 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  minimal:
-    name: minimal gradle project
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-      - uses: gradle/actions/setup-gradle@v4
-      - name: empty project help
-        run: |
-          d=$(mktemp -d) && cd "$d"
-          echo "rootProject.name = 'probe'" > settings.gradle.kts
-          gradle help --console=plain
-          echo "exit=$?"
-
-  project:
-    name: project gradle help
+  parts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,11 +20,15 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: project help with wrapper
-        run: |
-          ./gradlew help --console=plain
-          echo "exit=$?"
-      - name: project help without console flag
-        run: |
-          ./gradlew help 2>&1 | tail -20
-          echo "exit=$?"
+
+      - name: c1 properties
+        run: ./gradlew :app:properties --console=plain
+
+      - name: c2 tasks of app
+        run: ./gradlew :app:tasks --all --console=plain
+
+      - name: c3 compile dev debug kotlin
+        run: ./gradlew :app:compileDevDebugKotlin --console=plain
+
+      - name: c4 compile dev debug unit test kotlin
+        run: ./gradlew :app:compileDevDebugUnitTestKotlin --console=plain
