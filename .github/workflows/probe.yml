@@ -1,7 +1,7 @@
-name: Probe run tests
+name: Probe test jvm
 
-# Temporary. Compiling passes on the runner, so the fault is in executing the
-# tests. Each step runs one small test class in a different way.
+# Temporary. The test task fails on the runner while compiling passes. These
+# steps change one thing at a time in how the test JVM starts.
 on:
   push:
     branches:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  run:
+  jvm:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,12 +21,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
 
-      - name: d1 pure test class
-        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
+      - name: e1 same test with no daemon
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain --no-daemon
 
-      - name: d2 show test jvm state
+      - name: e2 same test without the gradle action cache
+        if: always()
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain --no-build-cache --rerun-tasks
+
+      - name: e3 java version in the test jvm
         if: always()
         run: |
-          ./gradlew :app:tasks --console=plain > /dev/null
-          ls -la app/build/test-results 2>&1 | head -20
-          ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain --no-daemon --stacktrace 2>&1 | tail -60
+          ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain -Dorg.gradle.java.home="$JAVA_HOME"
