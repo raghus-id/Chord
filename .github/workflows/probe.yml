@@ -21,14 +21,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
 
-      - name: e1 same test with no daemon
-        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain --no-daemon
+      - name: f1 test jvm with a 1 GB heap
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain -Dorg.gradle.jvmargs='-Xmx1024m'
 
-      - name: e2 same test without the gradle action cache
+      - name: f2 test jvm with a 3 GB heap
         if: always()
-        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain --no-build-cache --rerun-tasks
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain -Dorg.gradle.jvmargs='-Xmx3072m'
 
-      - name: e3 java version in the test jvm
+      - name: f3 test jvm with no heap limit
         if: always()
-        run: |
-          ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain -Dorg.gradle.java.home="$JAVA_HOME"
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain -Dorg.gradle.jvmargs='-Xmx512m'
