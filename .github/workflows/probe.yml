@@ -1,8 +1,8 @@
 name: Probe addon tests
 
-# Temporary. The addon test step fails on GitHub 4 s after compiling, while the
-# same code passes locally. These single-assertion tests narrow down whether the
-# failure is one test, the whole class, or the mocked web server it uses.
+# Temporary. The event JSON shows expanded matrix values and run names, so a
+# matrix run naming the Gradle exit code makes the result readable without the
+# job log. The same trick names which test class failed.
 on:
   push:
     branches:
@@ -10,9 +10,12 @@ on:
   workflow_dispatch:
 
 jobs:
-  a-first:
-    name: a one test
+  exit-code:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [addon, policy]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -22,32 +25,23 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest.normalizeBase accepts every form of the address a user might paste' --console=plain
+      - name: Run ${{ matrix.target }}
+        run: |
+          if [ "${{ matrix.target }}" = "addon" ]; then
+            classes='--tests com.music.bitchord.AddonSourceTest'
+          else
+            classes='--tests com.music.bitchord.AddonPolicyTest'
+          fi
+          ./gradlew testDevDebugUnitTest $classes --console=plain > out.log 2>&1
+          code=$?
+          reason=$(grep -m1 -o -E '(^e: |error: |FAILURE: |Execution failed for task [^ ]+|There were failing tests|BUILD FAILED.*)' out.log | head -c 200 | tr '\n' ' ')
+          echo "exit=$code reason=$reason" > run-name.txt
+          exit 0
 
-  b-policy:
-    name: b policy class
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: gradle
-      - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew
-      - run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
-
-  c-server-test:
-    name: c server test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-          cache: gradle
-      - uses: gradle/actions/setup-gradle@v4
-      - run: chmod +x gradlew
-      - run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest' --console=plain --info
+      - name: Set run name to the exit code
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PATCH "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            -f name="probe-${{ matrix.target }}: $(cat run-name.txt | head -c 200 | tr -d '\n')"
