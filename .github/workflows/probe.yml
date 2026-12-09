@@ -1,8 +1,8 @@
-name: Probe addon tests
+name: Probe shell
 
-# Temporary. The event JSON shows expanded matrix values and run names, so a
-# matrix run naming the Gradle exit code makes the result readable without the
-# job log. The same trick names which test class failed.
+# Temporary. A step that ends with `exit 0` still reports "exit code 1" on this
+# repo, so this checks whether the shell or the setup is at fault, with and
+# without Gradle set up.
 on:
   push:
     branches:
@@ -10,12 +10,25 @@ on:
   workflow_dispatch:
 
 jobs:
-  exit-code:
+  plain:
+    name: plain no gradle
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [addon, policy]
+    steps:
+      - uses: actions/checkout@v4
+      - name: true step
+        run: |
+          echo "start"
+          true
+          echo "end"
+      - name: explicit exit 0 after a subshell
+        run: |
+          ( false ) || true
+          echo "subshell done"
+          exit 0
+
+  gradle:
+    name: with gradle setup
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -25,23 +38,10 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: Run ${{ matrix.target }}
+      - name: gradle exit code then exit 0
         run: |
-          if [ "${{ matrix.target }}" = "addon" ]; then
-            classes='--tests com.music.bitchord.AddonSourceTest'
-          else
-            classes='--tests com.music.bitchord.AddonPolicyTest'
-          fi
-          ./gradlew testDevDebugUnitTest $classes --console=plain > out.log 2>&1
+          ./gradlew testDevDebugUnitTest --tests com.music.bitchord.AddonPolicyTest --console=plain > out.log 2>&1
           code=$?
-          reason=$(grep -m1 -o -E '(^e: |error: |FAILURE: |Execution failed for task [^ ]+|There were failing tests|BUILD FAILED.*)' out.log | head -c 200 | tr '\n' ' ')
-          echo "exit=$code reason=$reason" > run-name.txt
+          echo "gradle exit=$code"
+          echo "gradle exit=$code" > "$GITHUB_STEP_SUMMARY"
           exit 0
-
-      - name: Set run name to the exit code
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X PATCH "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            -f name="probe-${{ matrix.target }}: $(cat run-name.txt | head -c 200 | tr -d '\n')"
