@@ -1,8 +1,8 @@
-name: Probe shell
+name: Probe gradle
 
-# Temporary. A step that ends with `exit 0` still reports "exit code 1" on this
-# repo, so this checks whether the shell or the setup is at fault, with and
-# without Gradle set up.
+# Temporary. The plain shell passes, so the fault is in what Gradle does on the
+# runner for this repo. Start with an empty project and a help task, which use
+# none of this project's build script, then the project's own help task.
 on:
   push:
     branches:
@@ -10,24 +10,24 @@ on:
   workflow_dispatch:
 
 jobs:
-  plain:
-    name: plain no gradle
+  minimal:
+    name: minimal gradle project
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: true step
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: empty project help
         run: |
-          echo "start"
-          true
-          echo "end"
-      - name: explicit exit 0 after a subshell
-        run: |
-          ( false ) || true
-          echo "subshell done"
-          exit 0
+          d=$(mktemp -d) && cd "$d"
+          echo "rootProject.name = 'probe'" > settings.gradle.kts
+          gradle help --console=plain
+          echo "exit=$?"
 
-  gradle:
-    name: with gradle setup
+  project:
+    name: project gradle help
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,10 +38,11 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: gradle exit code then exit 0
+      - name: project help with wrapper
         run: |
-          ./gradlew testDevDebugUnitTest --tests com.music.bitchord.AddonPolicyTest --console=plain > out.log 2>&1
-          code=$?
-          echo "gradle exit=$code"
-          echo "gradle exit=$code" > "$GITHUB_STEP_SUMMARY"
-          exit 0
+          ./gradlew help --console=plain
+          echo "exit=$?"
+      - name: project help without console flag
+        run: |
+          ./gradlew help 2>&1 | tail -20
+          echo "exit=$?"
