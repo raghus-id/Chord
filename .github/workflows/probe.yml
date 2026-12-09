@@ -1,7 +1,7 @@
-name: Probe test step in parts
+name: Probe run tests
 
-# Temporary. Gradle itself runs on the runner, so the fault is inside the test
-# run. Each step does a smaller part of it, to find the first one that fails.
+# Temporary. Compiling passes on the runner, so the fault is in executing the
+# tests. Each step runs one small test class in a different way.
 on:
   push:
     branches:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  parts:
+  run:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,14 +21,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
 
-      - name: c1 properties
-        run: ./gradlew :app:properties --console=plain
+      - name: d1 pure test class
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
 
-      - name: c2 tasks of app
-        run: ./gradlew :app:tasks --all --console=plain
-
-      - name: c3 compile dev debug kotlin
-        run: ./gradlew :app:compileDevDebugKotlin --console=plain
-
-      - name: c4 compile dev debug unit test kotlin
-        run: ./gradlew :app:compileDevDebugUnitTestKotlin --console=plain
+      - name: d2 show test jvm state
+        if: always()
+        run: |
+          ./gradlew :app:tasks --console=plain > /dev/null
+          ls -la app/build/test-results 2>&1 | head -20
+          ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonPolicyTest' --console=plain --no-daemon --stacktrace 2>&1 | tail -60
