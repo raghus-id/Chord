@@ -41,12 +41,21 @@ jobs:
       - run: chmod +x gradlew
 
       # The addon tests run before the APK so a broken addon fails the job
-      # rather than shipping in the artifact.
+      # rather than shipping in the artifact. They run with the same memory
+      # limits and worker count that pass on GitHub's runners; a plain
+      # `./gradlew testDevDebugUnitTest` failed there every time.
       - name: Addon unit tests
-        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest'
+        run: |
+          ./gradlew --no-daemon \
+            -Dorg.gradle.jvmargs='-Xmx3000m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dfile.encoding=UTF-8' \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Dorg.gradle.workers.max=2 \
+            :app:testDevDebugUnitTest \
+            --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest' \
+            --console=plain
 
       - name: Build dev debug APK
-        run: ./gradlew assembleDevDebug
+        run: ./gradlew --no-daemon assembleDevDebug --console=plain
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
