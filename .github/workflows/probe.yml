@@ -1,7 +1,8 @@
-name: Probe full suite
+name: Probe addon tests
 
-# Temporary: run the full debug unit test suite on GitHub and print the failing
-# tests in the run summary, since job logs need admin rights here.
+# Temporary. Isolates one difference between the run that passes and the run
+# that fails: the Gradle console mode. Steps are kept small so the step status
+# alone tells the result, which needs no job log.
 on:
   push:
     branches:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  full:
+  console:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,19 +25,9 @@ jobs:
 
       - run: chmod +x gradlew
 
-      - name: Full debug unit tests
-        run: ./gradlew testDevDebugUnitTest --continue --console=plain
+      - name: Addon tests with plain console
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest' --console=plain
 
-      - name: Failure list
+      - name: Addon tests with default console
         if: always()
-        run: |
-          {
-            echo '### Failing tests'
-            echo '```'
-            find app/build/test-results/testDevDebugUnitTest -name '*.xml' -print0 | xargs -0 -r grep -h -B1 -E '<failure|<error' | grep -E 'testcase|failure message|error message' | head -n 60
-            echo '```'
-            echo '### Suites not passing'
-            echo '```'
-            find app/build/test-results/testDevDebugUnitTest -name '*.xml' -print0 | xargs -0 -r grep -h -o '<testsuite name="[^"]*" tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' | grep -v 'failures="0" errors="0"'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: ./gradlew testDevDebugUnitTest --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest'
