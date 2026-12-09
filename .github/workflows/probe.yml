@@ -1,8 +1,8 @@
-name: Probe test env
+name: Probe CI
 
-# Temporary. Even `ExampleUnitTest` (2 + 2) fails on the runner, so the whole
-# test JVM is failing. This prints its environment, its exit code and the raw
-# results, with no other Gradle task involved.
+# Temporary. Everything Gradle does that is not `testDevDebugUnitTest` works on
+# the runner (help, tasks, compile, assemble). This checks whether the action
+# comes back and whether a quick connection test to the Gradle services works.
 on:
   push:
     branches:
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  env:
+  quick:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,13 +21,11 @@ jobs:
           cache: gradle
       - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: java
-        run: java -version 2>&1; echo "JAVA_HOME=$JAVA_HOME"
-      - name: run example test
-        run: ./gradlew --no-daemon testDevDebugUnitTest --tests 'com.music.bitchord.ExampleUnitTest' --console=plain --info > out.log 2>&1; echo "GRADLE_EXIT=$?"
-      - name: last part of the log
-        if: always()
-        run: tail -n 80 out.log
-      - name: test results
-        if: always()
-        run: find app/build/test-results -name '*.xml' -print -exec head -c 2000 {} \; 2>&1
+      - name: get utilities
+        run: sudo -n apt-get install -y curl >/dev/null 2>&1 || true
+      - name: curl gradle services
+        run: curl -sS -m 10 -o /dev/null -w 'services.gradle.org HTTP %{http_code}\n' https://services.gradle.org/versions/current
+      - name: curl maven google
+        run: curl -sS -m 10 -o /dev/null -w 'dl.google.com HTTP %{http_code}\n' https://dl.google.com/dl/android/maven2/index.html
+      - name: curl maven central
+        run: curl -sS -m 10 -o /dev/null -w 'repo1.maven.org HTTP %{http_code}\n' https://repo1.maven.org/maven2/
