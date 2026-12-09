@@ -1,7 +1,8 @@
-name: Probe test java version
+name: Probe local test run
 
-# Temporary. The only part of the build that needs a Java toolchain is the unit
-# test task. This pins the test toolchain to the JDK 21 on the runner.
+# Temporary. Reproduce the failing test run locally, on GitHub's runner, the way
+# the local build here does it: plain JDK 21, no setup-gradle action, the same
+# memory limits, and one daemon JVM.
 on:
   push:
     branches:
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  jdk:
+  local-style:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,16 +18,13 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: gradle
-      - uses: gradle/actions/setup-gradle@v4
       - run: chmod +x gradlew
-      - name: pin test toolchain to this jdk
+      - name: same command as the local build
         run: |
-          cat >> gradle.properties <<EOF
-
-          org.gradle.java.installations.paths=$JAVA_HOME
-          org.gradle.java.installations.auto-download=false
-          org.gradle.java.installations.auto-detect=false
-          EOF
-      - name: example test
-        run: ./gradlew --no-daemon testDevDebugUnitTest --tests 'com.music.bitchord.ExampleUnitTest' --console=plain
+          ./gradlew --no-daemon \
+            -Dorg.gradle.jvmargs='-Xmx3000m -XX:MaxMetaspaceSize=768m -XX:ReservedCodeCacheSize=256m -Dfile.encoding=UTF-8' \
+            -Pkotlin.compiler.execution.strategy=in-process \
+            -Dorg.gradle.workers.max=2 \
+            :app:testDevDebugUnitTest \
+            --tests 'com.music.bitchord.AddonSourceTest' --tests 'com.music.bitchord.AddonPolicyTest' \
+            --console=plain
