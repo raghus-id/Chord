@@ -2313,6 +2313,9 @@ private fun LosslessOrStats(
     nerdStats: NerdStats.Snapshot?,
     modifier: Modifier = Modifier,
 ) {
+    val source = nerdStats?.sourceName?.takeIf { it.isNotBlank() }
+    fun withSource(label: String): String =
+        if (source != null) "$label · $source" else label
     when {
         // Still resolving — either the player itself is buffering, or a
         // module is still racing YouTube for this track in the background
@@ -2348,7 +2351,7 @@ private fun LosslessOrStats(
         nerdStats?.isLossless == true -> LosslessLabel(
             // Same line Tidal, Qobuz and Apple Music draw it at — see
             // [NerdStats.Snapshot.isHiRes].
-            text = stringResource(if (nerdStats.isHiRes) Res.string.hi_res_lossless else Res.string.lossless),
+            text = withSource(stringResource(if (nerdStats.isHiRes) Res.string.hi_res_lossless else Res.string.lossless)),
             iconPainter = painterResource(Res.drawable.ic_lossless),
             // Shimmer is reserved for the thing that was asked for and
             // confirmed. It is what makes the badge read as an achievement
@@ -2357,7 +2360,7 @@ private fun LosslessOrStats(
             modifier = modifier,
         )
         nerdStats?.isDolbyAtmos == true -> LosslessLabel(
-            text = "Dolby Atmos",
+            text = withSource("Dolby Atmos"),
             animated = true,
             iconPainter = painterResource(Res.drawable.ic_dolby_atmos),
             modifier = modifier,
@@ -2366,15 +2369,21 @@ private fun LosslessOrStats(
         // for a great many tracks is the best copy that exists anywhere the
         // app can reach. See [NerdStats.Snapshot.isHiQuality].
         nerdStats?.isHiQuality == true -> LosslessLabel(
-            text = stringResource(Res.string.high_quality),
+            text = withSource(stringResource(Res.string.high_quality)),
             animated = false,
             iconPainter = rememberVectorPainter(Icons.Rounded.Headphones),
             // A Material glyph's own size is 24dp; the badge's are drawn small.
             iconSize = 13.dp,
             modifier = modifier,
         )
-        // Below that, no badge: "Medium Quality" and "Data Saver" are gone.
-        // The space under the bar is kept for what is worth announcing.
+        // Below that, still surface the active source name when known.
+        source != null -> LosslessLabel(
+            text = source,
+            animated = false,
+            iconPainter = rememberVectorPainter(Icons.Rounded.Headphones),
+            iconSize = 13.dp,
+            modifier = modifier,
+        )
         else -> {}
     }
 }

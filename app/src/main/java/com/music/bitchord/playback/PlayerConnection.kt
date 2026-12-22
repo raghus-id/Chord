@@ -225,6 +225,16 @@ fun MediaController.revertToOriginal() {
 }
 
 /**
+ * Asks the service to manually switch the playing track to a specific enabled source.
+ */
+fun MediaController.switchSource(configId: String) {
+    sendCustomCommand(
+        SessionCommand(ACTION_SWITCH_SOURCE, Bundle.EMPTY),
+        bundleOf(EXTRA_SOURCE_CONFIG_ID to configId),
+    )
+}
+
+/**
  * Asks the service to smoothly transition the playing track to another version/rendition.
  */
 fun MediaController.swapToVersion(targetSong: Song) {

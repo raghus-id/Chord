@@ -797,6 +797,19 @@ object QualityUpgrade {
     }
 
     /**
+     * Parks a stream chosen manually by the listener and clears automatic
+     * upgrade state so background lookups do not immediately replace it.
+     */
+    fun stageManualSource(mediaId: String, stream: SourceStream) {
+        pending.remove(mediaId)?.inFlight?.cancel()
+        followUps.remove(mediaId)?.inFlight?.cancel()
+        shelved.remove(mediaId)
+        refused -= mediaId
+        asked += mediaId
+        forced[mediaId] = stream
+    }
+
+    /**
      * Re-arms the lossless pass only after the lossy stream has actually
      * swapped in. A failed audition must leave the original search as the last
      * word rather than triggering a second interruption attempt.
@@ -816,9 +829,10 @@ object QualityUpgrade {
      * over a track's life — a seek past the buffer, a resumed playback, a
      * cache miss — and each of those has to arrive at the same bytes.
      */
-    fun forcedStream(uri: Uri): SourceStream? {
+    fun forcedStream(uri: Uri, mediaId: String? = null): SourceStream? {
         if (uri.getQueryParameter(MARKER)?.startsWith(UPGRADED) != true) return null
-        return uri.getQueryParameter("v")?.let(forced::get)
+        val key = uri.getQueryParameter("v") ?: mediaId ?: return null
+        return forced[key]
     }
 
     /** The same URI, marked so Media3 rebuilds it and each upgrade gets its own cache entry. */

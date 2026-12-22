@@ -71,6 +71,7 @@ import com.music.bitchord.download.DownloadState
 import com.music.bitchord.download.Downloads
 import com.music.bitchord.playback.SleepTimer
 import com.music.bitchord.data.settings.AppSettings
+import com.music.bitchord.data.sources.SourceRegistry
 import com.music.bitchord.ui.components.thumbnailBorder
 import com.music.bitchord.ui.theme.ArtworkPalette
 import kotlinx.coroutines.delay
@@ -159,6 +160,13 @@ fun SongActionsMenu(
     /** Keeps the upgrade row visible but untappable while its lookup is running. */
     upgradeQualityInProgress: Boolean = false,
     /**
+     * Opens an in-menu picker to manually switch the currently playing track
+     * to another enabled source. Null hides the row outside the main player.
+     */
+    onSwitchSource: ((String) -> Unit)? = null,
+    /** Display name of the source currently serving this track, if known. */
+    currentSourceName: String? = null,
+    /**
      * Switches the playing track between its video and audio-only cuts. Null
      * hides the row — offered for the playing track only. See
      * [com.music.bitchord.playback.PlaybackService.smoothSwapCurrentTrackVersion].
@@ -197,6 +205,7 @@ fun SongActionsMenu(
 ) {
     var showingSongInfo by remember(song.videoId) { mutableStateOf(false) }
     var pickingSleepTimer by remember { mutableStateOf(false) }
+    var pickingSource by remember { mutableStateOf(false) }
     // A menu has no pages to swap, so Song Info opens as a dialog.
     if (showingSongInfo) SongInfoDialog(song) { showingSongInfo = false }
     // Neutral rather than the sleeve's colours: the panel floats over the page
@@ -268,7 +277,7 @@ fun SongActionsMenu(
         // a substituted copy, the other for a track held on YouTube's own —
         // and between them they are the whole of the choice, which is why they
         // sit in the same group.
-        if (onRollbackToOriginal != null || onUpgradeQuality != null || onToggleAudioVersion != null) {
+        if (onRollbackToOriginal != null || onUpgradeQuality != null || onSwitchSource != null || onToggleAudioVersion != null) {
             if (startsGroup()) IosMenuSeparator()
             (onRollbackToOriginal ?: onUpgradeQuality)?.let {
                 ActionRow(
@@ -283,6 +292,16 @@ fun SongActionsMenu(
                     accent = palette.accent,
                     enabled = onRollbackToOriginal != null || !upgradeQualityInProgress,
                     onClick = it,
+                )
+            }
+            if (onSwitchSource != null) {
+                ActionRow(
+                    icon = SfIcons.Dns,
+                    label = currentSourceName?.takeIf { it.isNotBlank() }?.let {
+                        "${stringResource(R.string.change_source)} · $it"
+                    } ?: stringResource(R.string.change_source),
+                    accent = palette.accent,
+                    onClick = { pickingSource = true },
                 )
             }
             // Which recording, not which quality — a different question from
@@ -439,9 +458,19 @@ fun SongActionsMenu(
 
     CompositionLocalProvider(LocalActionRowStyle provides ActionRowStyle.Menu) {
         Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-            // The player's menu has the sleep timer, and swaps its rows for
-            // the picker in place.
-            if (pickingSleepTimer) {
+            // The player's menu has the sleep timer and source picker, and
+            // swaps its rows for the picker in place.
+            if (pickingSource && onSwitchSource != null) {
+                SourcePicker(
+                    palette = palette,
+                    currentSourceName = currentSourceName,
+                    onBack = { pickingSource = false },
+                    onSelect = { configId ->
+                        pickingSource = false
+                        onSwitchSource(configId)
+                    },
+                )
+            } else if (pickingSleepTimer) {
                 SleepTimerPicker(palette = palette, onBack = { pickingSleepTimer = false })
             } else {
                 rows()
@@ -613,6 +642,41 @@ private fun WebDavUploadRow(
             accent = palette.accent,
             onClick = onUpload,
         )
+    }
+}
+
+/** Lists enabled streaming sources so the user can manually switch the playing track's source. */
+@Composable
+private fun SourcePicker(
+    palette: ArtworkPalette,
+    currentSourceName: String?,
+    onBack: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val configs by SourceRegistry.configs.collectAsStateWithLifecycle()
+    val enabled = remember(configs) {
+        configs.filter { it.enabled }.sortedBy { it.kind.rank }
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        SleepTimerHeader(
+            title = stringResource(R.string.change_source),
+            subtitle = currentSourceName?.takeIf { it.isNotBlank() }
+                ?: stringResource(R.string.change_source_subtitle),
+            onBack = onBack,
+        )
+        HorizontalDivider(thickness = 0.5.dp, color = palette.divider)
+
+        enabled.forEach { config ->
+            SleepOption(
+                label = config.displayName,
+                selected = currentSourceName != null &&
+                    config.displayName.equals(currentSourceName, ignoreCase = true),
+                accent = palette.accent,
+            ) {
+                onSelect(config.id)
+            }
+        }
     }
 }
 

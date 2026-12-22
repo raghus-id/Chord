@@ -260,6 +260,10 @@ const val ACTION_COMMIT_RADIO_QUEUE = "com.music.bitchord.action.COMMIT_RADIO_QU
 /** Session command behind the player menu's "Upgrade quality". */
 const val ACTION_UPGRADE_QUALITY = "com.music.bitchord.action.UPGRADE_QUALITY"
 
+/** Session command behind the player menu's "Change source". */
+const val ACTION_SWITCH_SOURCE = "com.music.bitchord.action.SWITCH_SOURCE"
+const val EXTRA_SOURCE_CONFIG_ID = "bitchord.source.config_id"
+
 /**
  * App-side gate for explicit quality retries.
  *
@@ -1111,6 +1115,7 @@ class PlaybackService : MediaLibraryService() {
     private val beginRadioQueueCommand = SessionCommand(ACTION_BEGIN_RADIO_QUEUE, Bundle.EMPTY)
     private val commitRadioQueueCommand = SessionCommand(ACTION_COMMIT_RADIO_QUEUE, Bundle.EMPTY)
     private val upgradeQualityCommand = SessionCommand(ACTION_UPGRADE_QUALITY, Bundle.EMPTY)
+    private val switchSourceCommand = SessionCommand(ACTION_SWITCH_SOURCE, Bundle.EMPTY)
     private val swapVersionCommand = SessionCommand(ACTION_SWAP_VERSION, Bundle.EMPTY)
     private val queueDragCommand = SessionCommand(ACTION_QUEUE_DRAG, Bundle.EMPTY)
     private val queueMoveToUserCommand = SessionCommand(ACTION_QUEUE_MOVE_TO_USER, Bundle.EMPTY)
@@ -1859,9 +1864,24 @@ class PlaybackService : MediaLibraryService() {
             // because these carry no `v` parameter and would otherwise fall
             // straight through unresolved.
             if (dataSpec.uri.authority == "source") {
+                val fullMediaId = mediaIdIn(dataSpec.uri)
+                val trackParam = dataSpec.uri.getQueryParameter("t")
                 // Direct Source Stream: an addon row is held until it is about
                 // to play, the same as a YouTube one — see [DirectSourceGate].
-                mediaIdIn(dataSpec.uri)?.let { id -> runBlocking(about) { DirectSourceGate.awaitOpen(id) } }
+                fullMediaId?.let { id -> runBlocking(about) { DirectSourceGate.awaitOpen(id) } }
+                QualityUpgrade.forcedStream(dataSpec.uri, fullMediaId)?.let { forced ->
+                    val sourceName = forced.sourceConfigId?.let { SourceRegistry.config(it)?.displayName }
+                        ?: "Source"
+                    NerdStats.onSourceStream(fullMediaId ?: trackParam, forced.format, sourceName)
+                    if (fullMediaId != null) {
+                        NerdStats.recordSource(fullMediaId, sourceName)
+                    }
+                    NerdStats.recordSource(trackParam, sourceName)
+                    return@Resolver dataSpec.buildUpon()
+                        .setUri(Uri.parse(forced.url))
+                        .setHttpRequestHeaders(forced.headers)
+                        .build()
+                }
                 val directYouTube =
                     dataSpec.uri.getQueryParameter(DIRECT_YOUTUBE_PARAMETER) == "1"
                 val stream = runBlocking(about) {
@@ -1887,8 +1907,6 @@ class PlaybackService : MediaLibraryService() {
                         ?: configId?.let { SourceRegistry.config(it)?.displayName }
                         ?: "Source"
                 }
-                val trackParam = dataSpec.uri.getQueryParameter("t")
-                val fullMediaId = mediaIdIn(dataSpec.uri)
                 NerdStats.onSourceStream(fullMediaId ?: trackParam, stream.format, sourceName)
                 if (fullMediaId != null) {
                     NerdStats.recordSource(fullMediaId, sourceName)
@@ -3371,6 +3389,101 @@ class PlaybackService : MediaLibraryService() {
         activePlayer.seekTo(index, position)
         if (wasPlaying) activePlayer.play()
         refreshCustomLayouts()
+    }
+
+    /** Manually switches the currently playing track to a specific enabled source. */
+    private fun switchCurrentSource(args: Bundle) {
+        val activePlayer = player ?: return
+        val index = activePlayer.currentMediaItemIndex
+        if (index !in 0 until activePlayer.mediaItemCount) return
+        val item = activePlayer.currentMediaItem ?: return
+        val song = item.toSong()
+        if (song.localUri != null) return
+        val configId = args.getString(EXTRA_SOURCE_CONFIG_ID)?.takeIf { it.isNotBlank() } ?: return
+        val config = SourceRegistry.config(configId)?.takeIf { it.enabled } ?: return
+
+        if (config.kind == SourceKind.YOUTUBE && song.hasYouTubeOriginal()) {
+            if (upgradeFor == song.videoId) {
+                upgradeJob?.cancel()
+                upgradeJob = null
+            }
+            OriginalVersion.pin(song.videoId)
+            val position = activePlayer.currentPosition
+            val wasPlaying = activePlayer.isPlaying
+            swappingMediaId = song.videoId
+            activePlayer.replaceMediaItem(index, song.toDirectYouTubeMediaItem())
+            activePlayer.seekTo(index, position)
+            if (wasPlaying) activePlayer.play()
+            refreshCustomLayouts()
+            return
+        }
+
+        val currentUri = item.localConfiguration?.uri ?: return
+        val target = SourceResolver.targetIn(currentUri).let {
+            if (it.title.isBlank()) {
+                TrackMatcher.Target(
+                    title = song.title,
+                    artist = song.artist,
+                    durationSec = song.durationText?.let(TrackMatcher::secondsOf),
+                    album = song.albumName,
+                    isExplicit = song.isExplicit,
+                    isVideo = song.isVideo,
+                )
+            } else {
+                it
+            }
+        }
+        val mediaId = song.videoId
+        if (upgradeFor == mediaId) {
+            upgradeJob?.cancel()
+            upgradeJob = null
+        }
+
+        scope.launch(Dispatchers.IO) {
+            SourceRegistry.clearCompletedAddonTrackCalls()
+            val stream = runCatching {
+                SourceResolver.resolveFromSource(configId, target)
+            }.getOrNull()
+            if (stream == null) {
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@PlaybackService,
+                        getString(R.string.source_not_found, config.displayName),
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                return@launch
+            }
+
+            val upgradedUri = QualityUpgrade.upgradedUri(currentUri.toString())
+            if (config.kind == SourceKind.YOUTUBE) {
+                OriginalVersion.pin(mediaId)
+            } else {
+                OriginalVersion.unpin(mediaId)
+            }
+            StreamChoice.forget(mediaId)
+            AudioCache.discardRendition(Uri.parse(upgradedUri))
+            QualityUpgrade.stageManualSource(mediaId, stream)
+
+            withContext(Dispatchers.Main) {
+                val p = player ?: return@withContext
+                val idx = p.currentMediaItemIndex
+                if (idx !in 0 until p.mediaItemCount) return@withContext
+                val current = p.currentMediaItem ?: return@withContext
+                if (current.mediaId != mediaId) return@withContext
+                val position = p.currentPosition
+                val wasPlaying = p.isPlaying
+                val replacement = current.buildUpon()
+                    .setUri(Uri.parse(upgradedUri))
+                    .setMimeType(StreamContainer.manifestMimeOf(stream.url))
+                    .build()
+                swappingMediaId = mediaId
+                p.replaceMediaItem(idx, replacement)
+                p.seekTo(idx, position)
+                if (wasPlaying) p.play()
+                refreshCustomLayouts()
+            }
+        }
     }
 
     /**
@@ -10313,6 +10426,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(beginRadioQueueCommand)
                 .add(commitRadioQueueCommand)
                 .add(upgradeQualityCommand)
+                .add(switchSourceCommand)
                 .add(swapVersionCommand)
                 .add(queueDragCommand)
                 .add(queueMoveToUserCommand)
@@ -10387,6 +10501,7 @@ class PlaybackService : MediaLibraryService() {
                 ACTION_BEGIN_RADIO_QUEUE -> beginRadioQueue()
                 ACTION_COMMIT_RADIO_QUEUE -> player?.let(::saveQueueSnapshotImmediately)
                 ACTION_UPGRADE_QUALITY -> upgradeQualityNow()
+                ACTION_SWITCH_SOURCE -> switchCurrentSource(args)
                 ACTION_SWAP_VERSION -> {
                     val bundle = args.getBundle(EXTRA_SWAP_MEDIA_ITEM)
                     if (bundle != null) {

@@ -190,6 +190,23 @@ object SourceResolver {
     )
 
     /**
+     * Resolves [target] from one specific enabled source chosen manually by the
+     * listener, without falling back to other sources.
+     */
+    suspend fun resolveFromSource(
+        configId: String,
+        target: TrackMatcher.Target,
+        request: StreamRequest = requestForNow(),
+    ): SourceStream? {
+        val source = SourceRegistry.active().firstOrNull { it.configId == configId } ?: return null
+        if (source.kind == SourceKind.YOUTUBE) {
+            return youtubeFallback(target)?.copy(sourceConfigId = source.configId)
+        }
+        return matchAndStream(source, target, request, waitForAll = true)
+            ?.copy(sourceConfigId = source.configId)
+    }
+
+    /**
      * @param target is what a cross-source match is made on. Without it the
      *   only possible behaviour is "the pinned source or nothing", which is
      *   still a correct outcome — just a worse one.

@@ -21,7 +21,6 @@ import com.music.bitchord.data.sources.addon.AddonUrlCodec
 import com.music.bitchord.data.sources.addon.DetectedFormat
 import com.music.bitchord.data.sources.addon.SourceFormats
 import com.music.bitchord.data.settings.AudioQuality
-import com.music.bitchord.playback.audio.LosslessOutput
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.serialization.Serializable
@@ -88,9 +87,9 @@ data class SourceConfig(
     val activeQuality: AddonQualityOption?
         get() = qualityOptions.firstOrNull { it.value == pickedQuality } ?: qualityOptions.firstOrNull()
 
-    /** Whether this source is shut out right now because it needs an output that isn't connected. */
+    /** Output-device gating for `checkValidLossless` is disabled so addons work on any output. */
     val awaitsLosslessOutput: Boolean
-        get() = checkValidLossless && !LosslessOutput.capable
+        get() = false
 
     /**
      * Whether this is an addon known to be out of date: its manifest doesn't

@@ -205,6 +205,9 @@
     <string name="converting_to_audio">Converting to audio…</string>
     <string name="revert_to_original">Revert to original</string>
     <string name="upgrade_quality">Upgrade quality</string>
+    <string name="change_source">Change source</string>
+    <string name="change_source_subtitle">Choose where to stream this track</string>
+    <string name="source_not_found">Not available on %1$s</string>
     <string name="dolby_atmos">Dolby Atmos</string>
     <string name="dolby_atmos_subtitle">Play the more immersive, surround version of a song when there is one.</string>
     <string name="dolby_atmos_unavailable">This device can\'t play Atmos, so these songs play in their usual version</string>

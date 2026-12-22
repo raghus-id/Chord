@@ -553,15 +553,26 @@ class AddonClient(rawBaseUrl: String, private val pickedQuality: String? = null)
          */
         fun normalizeBase(raw: String): String {
             val trimmed = AddonUrlCodec.resolve(raw).trim().trimEnd('/')
-            val lastSegment = trimmed.substringAfterLast('/', "")
-            return if (lastSegment.endsWith(".json", ignoreCase = true) && trimmed.contains("://")) {
-                trimmed.dropLast(lastSegment.length).trimEnd('/')
+            val queryIndex = trimmed.indexOf('?')
+            val pathPart = if (queryIndex >= 0) trimmed.substring(0, queryIndex).trimEnd('/') else trimmed
+            val queryPart = if (queryIndex >= 0) trimmed.substring(queryIndex) else ""
+            val lastSegment = pathPart.substringAfterLast('/', "")
+            val cleanPath = if (lastSegment.endsWith(".json", ignoreCase = true) && pathPart.contains("://")) {
+                pathPart.dropLast(lastSegment.length).trimEnd('/')
             } else {
-                trimmed
+                pathPart
             }
+            return "$cleanPath$queryPart"
         }
 
-        fun manifestUrl(base: String): String = "$base$MANIFEST_SUFFIX"
+        fun manifestUrl(base: String): String {
+            val queryIndex = base.indexOf('?')
+            return if (queryIndex >= 0) {
+                "${base.substring(0, queryIndex).trimEnd('/')}$MANIFEST_SUFFIX${base.substring(queryIndex)}"
+            } else {
+                "$base$MANIFEST_SUFFIX"
+            }
+        }
 
         /**
          * An addon URL with its path hidden, for logging.
